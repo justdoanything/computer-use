@@ -1,0 +1,21 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: cuc-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: cuc
+      POSTGRES_PASSWORD: cuc
+      POSTGRES_DB: computer_use
+    ports:
+      - "5432:5432"
+    volumes:
+      - cuc_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U cuc -d computer_use"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  cuc_pgdata:
