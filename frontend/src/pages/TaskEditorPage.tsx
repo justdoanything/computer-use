@@ -128,6 +128,7 @@ export default function TaskEditorPage({ mode }: Props) {
   const [windowHeight, setWindowHeight] = useState(900);
   const [windowPosition, setWindowPosition] = useState("center");
 
+
   const [running, setRunning] = useState(false);
   const [liveSteps, setLiveSteps] = useState<LiveStep[]>([]);
   const [execDone, setExecDone] = useState(false);
@@ -333,7 +334,7 @@ export default function TaskEditorPage({ mode }: Props) {
           {usePlanner && (
             <Stack spacing={1.5}>
               <TextField
-                placeholder="예: 네이버에서 오늘 날씨를 검색해서 결과를 저장해줘"
+                placeholder="예: 네이버에서 LG CNS 검색하고 결과를 다운로드 폴더에 저장해줘"
                 multiline
                 minRows={3}
                 value={plannerPrompt}
@@ -400,28 +401,22 @@ export default function TaskEditorPage({ mode }: Props) {
         }}
       >
         <Stack spacing={1.5}>
-          {/* Row 1: visible toggle + window settings */}
+          {/* Row 1: visible toggle + window settings (browser opens lazily when needed) */}
           <Stack direction="row" alignItems="center" gap={2} flexWrap="wrap">
-            {/* Visible toggle */}
             <Tooltip
               title={
                 visible
-                  ? "별도 Chromium 창에서 실행 — 브라우저 작업 과정이 눈에 보입니다"
-                  : "백그라운드 실행 — 화면에 아무것도 표시되지 않지만 스크린샷·결과물은 저장됩니다"
+                  ? "웹 자동화 시 별도 Chromium 창이 열립니다 — 작업 과정이 눈에 보입니다"
+                  : "웹 자동화 시 백그라운드 Chromium으로 실행 — 스크린샷·결과물은 저장됩니다"
               }
             >
               <Box
                 sx={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 1,
-                  px: 1.5,
-                  py: 0.75,
-                  borderRadius: 2,
+                  display: "flex", alignItems: "center", gap: 1,
+                  px: 1.5, py: 0.75, borderRadius: 2,
                   border: `1px solid ${visible ? alpha(LG_RED, 0.3) : "rgba(255,255,255,0.1)"}`,
                   background: visible ? alpha(LG_RED, 0.06) : "rgba(255,255,255,0.02)",
-                  cursor: "pointer",
-                  transition: "all 0.2s",
+                  cursor: "pointer", transition: "all 0.2s",
                   "&:hover": { background: visible ? alpha(LG_RED, 0.1) : "rgba(255,255,255,0.04)" },
                   flexShrink: 0,
                 }}
@@ -435,50 +430,34 @@ export default function TaskEditorPage({ mode }: Props) {
                   onChange={(_, v) => setVisible(v)}
                   size="small"
                   onClick={(e) => e.stopPropagation()}
-                  sx={{
-                    mx: -0.5,
-                    "& .Mui-checked": { color: LG_RED },
-                    "& .Mui-checked + .MuiSwitch-track": { backgroundColor: LG_RED },
-                  }}
+                  sx={{ mx: -0.5, "& .Mui-checked": { color: LG_RED }, "& .Mui-checked + .MuiSwitch-track": { backgroundColor: LG_RED } }}
                 />
                 <Typography sx={{ fontSize: 12.5, fontWeight: 600, color: visible ? LG_RED : "rgba(255,255,255,0.3)" }}>
-                  {visible ? "화면 표시" : "백그라운드"}
+                  {visible ? "브라우저 표시" : "백그라운드"}
                 </Typography>
               </Box>
             </Tooltip>
 
-            {/* Window size / position — only shown when visible=ON */}
             {visible && (
               <Stack direction="row" alignItems="center" gap={2} flexWrap="wrap">
-                {/* Size inputs */}
                 <Stack direction="row" alignItems="center" gap={1}>
-                  <Typography sx={{ fontSize: 11.5, color: "rgba(255,255,255,0.3)", flexShrink: 0 }}>
-                    크기
-                  </Typography>
+                  <Typography sx={{ fontSize: 11.5, color: "rgba(255,255,255,0.3)", flexShrink: 0 }}>크기</Typography>
                   <TextField
-                    size="small"
-                    value={windowWidth}
+                    size="small" value={windowWidth}
                     onChange={(e) => setWindowWidth(Math.max(400, parseInt(e.target.value) || 1280))}
-                    type="number"
-                    inputProps={{ min: 400, max: 3840, step: 80 }}
+                    type="number" inputProps={{ min: 400, max: 3840, step: 80 }}
                     sx={{ width: 88, "& input": { fontSize: 13, textAlign: "center", px: 1 } }}
                   />
                   <Typography sx={{ fontSize: 12, color: "rgba(255,255,255,0.2)" }}>×</Typography>
                   <TextField
-                    size="small"
-                    value={windowHeight}
+                    size="small" value={windowHeight}
                     onChange={(e) => setWindowHeight(Math.max(300, parseInt(e.target.value) || 900))}
-                    type="number"
-                    inputProps={{ min: 300, max: 2160, step: 80 }}
+                    type="number" inputProps={{ min: 300, max: 2160, step: 80 }}
                     sx={{ width: 88, "& input": { fontSize: 13, textAlign: "center", px: 1 } }}
                   />
                 </Stack>
-
-                {/* Position 3×3 grid */}
                 <Stack direction="row" alignItems="center" gap={1}>
-                  <Typography sx={{ fontSize: 11.5, color: "rgba(255,255,255,0.3)", flexShrink: 0 }}>
-                    위치
-                  </Typography>
+                  <Typography sx={{ fontSize: 11.5, color: "rgba(255,255,255,0.3)", flexShrink: 0 }}>위치</Typography>
                   <WindowPositionPicker value={windowPosition} onChange={setWindowPosition} />
                 </Stack>
               </Stack>

@@ -46,6 +46,7 @@ class TaskDetailOut(TaskOut):
 
 class PlannerRequest(BaseModel):
     prompt: str
+    mode: str = "browser"
 
 
 class PlannerResponse(BaseModel):

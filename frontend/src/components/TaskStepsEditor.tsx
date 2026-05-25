@@ -31,6 +31,7 @@ const CMD_COLORS: Record<string, string> = {
   keyboard_hotkey: "#FBBF24",
   screenshot: "#FB923C",
   llm_action: "#E879F9",
+  shell_command: "#F59E0B",
   save_text: "#4ADE80",
   save_screenshot: "#F87171",
   wait: "#94A3B8",

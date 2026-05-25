@@ -29,11 +29,13 @@ class ExecutionRepository:
         task_name: str,
         task_version: int | None,
         steps_snapshot: list[dict],
+        mode: str = "browser",
     ) -> Execution:
         execution = Execution(
             task_id=task_id,
             task_name=task_name,
             task_version=task_version,
+            mode=mode,
             steps_snapshot=steps_snapshot,
             status="running",
         )

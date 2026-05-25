@@ -26,6 +26,8 @@ import ExpandLessIcon from "@mui/icons-material/ExpandLess";
 import ScienceIcon from "@mui/icons-material/Science";
 import SmartToyIcon from "@mui/icons-material/SmartToy";
 import TerminalIcon from "@mui/icons-material/Terminal";
+import DesktopWindowsIcon from "@mui/icons-material/DesktopWindows";
+import PublicIcon from "@mui/icons-material/Public";
 import { getExecution } from "../api/executions";
 import type { ExecutionDetail, ExecutionStep } from "../types";
 import TaskStepsEditor from "../components/TaskStepsEditor";
@@ -77,9 +79,10 @@ function formatEventLabel(ev: Record<string, unknown>): string {
 function LlmPreconditionLog({ log }: { log: LogEntry }) {
   const executable = log.executable as boolean;
   const reason = log.reason as string | undefined;
+  const instruction = log.instruction as string | undefined;
   return (
     <Box sx={{ mt: 1, p: 1.5, background: "rgba(0,0,0,0.25)", borderRadius: 1, border: `1px solid ${executable ? alpha("#22C55E", 0.2) : alpha("#FF4D4D", 0.25)}` }}>
-      <Stack direction="row" alignItems="center" gap={1} sx={{ mb: reason ? 0.75 : 0 }}>
+      <Stack direction="row" alignItems="center" gap={1} sx={{ mb: (reason || instruction) ? 0.75 : 0 }}>
         <SmartToyIcon sx={{ fontSize: 13, color: "rgba(255,255,255,0.3)" }} />
         <Typography sx={{ fontSize: 10.5, color: "rgba(255,255,255,0.3)", textTransform: "uppercase", letterSpacing: "0.08em" }}>
           LLM 사전 판단
@@ -95,9 +98,36 @@ function LlmPreconditionLog({ log }: { log: LogEntry }) {
           }}
         />
       </Stack>
+      {instruction && (
+        <Typography sx={{ fontSize: 11.5, color: "rgba(255,255,255,0.6)", ml: 2.5, mb: reason ? 0.4 : 0, fontStyle: "italic" }}>
+          "{instruction}"
+        </Typography>
+      )}
       {reason && (
         <Typography sx={{ fontSize: 12, color: "rgba(255,255,255,0.5)", ml: 2.5 }}>{reason}</Typography>
       )}
+    </Box>
+  );
+}
+
+function InfoLogsSection({ logs }: { logs: LogEntry[] }) {
+  const infoLogs = logs.filter((l) => l.type === "info" && l.message);
+  if (infoLogs.length === 0) return null;
+  return (
+    <Box sx={{ mt: 1, p: 1.25, background: "rgba(0,0,0,0.2)", borderRadius: 1, border: "1px solid rgba(255,255,255,0.06)" }}>
+      <Stack direction="row" alignItems="center" gap={0.75} sx={{ mb: 0.75 }}>
+        <TerminalIcon sx={{ fontSize: 12, color: "rgba(255,255,255,0.25)" }} />
+        <Typography sx={{ fontSize: 10.5, color: "rgba(255,255,255,0.25)", textTransform: "uppercase", letterSpacing: "0.08em" }}>
+          실행 액션
+        </Typography>
+      </Stack>
+      <Stack spacing={0.25}>
+        {infoLogs.map((l, i) => (
+          <Typography key={i} sx={{ fontSize: 11.5, fontFamily: "monospace", color: "rgba(255,255,255,0.45)" }}>
+            {l.message as string}
+          </Typography>
+        ))}
+      </Stack>
     </Box>
   );
 }
@@ -191,11 +221,69 @@ function LlmSection({ step }: { step: ExecutionStep }) {
   const precondition = logs.find((l) => l.type === "llm_precondition");
   const eventsLog = logs.find((l) => l.type === "llm_events");
   const events = eventsLog ? (eventsLog.events as Record<string, unknown>[]) : null;
-  if (!precondition && !events) return null;
+  const hasContent = precondition || events || logs.some((l) => l.type === "info");
+  if (!hasContent) return null;
   return (
     <Box>
       {precondition && <LlmPreconditionLog log={precondition} />}
       {events && <LlmEventsLog events={events} />}
+      <InfoLogsSection logs={logs} />
+    </Box>
+  );
+}
+
+function ShellCommandLog({ step }: { step: ExecutionStep }) {
+  const logs = (step.logs ?? []) as LogEntry[];
+  const inputLog = logs.find((l) => l.type === "shell_input");
+  const outputLog = logs.find((l) => l.type === "shell_output");
+  if (!inputLog && !outputLog) return null;
+
+  const stdout = outputLog?.stdout as string | undefined;
+  const stderr = outputLog?.stderr as string | undefined;
+  const returncode = outputLog?.returncode as number | undefined;
+  const failed = returncode !== undefined && returncode !== 0;
+
+  return (
+    <Box sx={{ mt: 1, borderRadius: 1.5, border: `1px solid ${failed ? "rgba(255,77,77,0.25)" : "rgba(255,255,255,0.08)"}`, overflow: "hidden" }}>
+      {/* Command header */}
+      <Box sx={{ px: 1.5, py: 0.75, background: "rgba(0,0,0,0.3)", borderBottom: "1px solid rgba(255,255,255,0.06)" }}>
+        <Stack direction="row" alignItems="center" gap={1}>
+          <TerminalIcon sx={{ fontSize: 13, color: "#F59E0B" }} />
+          <Typography sx={{ fontSize: 10.5, color: "#F59E0B", textTransform: "uppercase", letterSpacing: "0.08em" }}>
+            Shell
+          </Typography>
+          {returncode !== undefined && (
+            <Chip
+              label={`exit ${returncode}`}
+              size="small"
+              sx={{
+                fontSize: 10, height: 16,
+                background: failed ? "rgba(255,77,77,0.15)" : "rgba(34,197,94,0.15)",
+                color: failed ? "#FF6B6B" : "#22C55E",
+                border: `1px solid ${failed ? "rgba(255,77,77,0.3)" : "rgba(34,197,94,0.3)"}`,
+              }}
+            />
+          )}
+        </Stack>
+      </Box>
+      {/* Command */}
+      {inputLog && (
+        <Box component="pre" sx={{ m: 0, px: 1.5, py: 0.75, fontSize: 12, fontFamily: "monospace", color: "#E2E8F0", background: "rgba(0,0,0,0.25)", borderBottom: "1px solid rgba(255,255,255,0.05)", whiteSpace: "pre-wrap", wordBreak: "break-all" }}>
+          $ {inputLog.command as string}
+        </Box>
+      )}
+      {/* stdout */}
+      {stdout && (
+        <Box component="pre" sx={{ m: 0, px: 1.5, py: 0.75, fontSize: 11.5, fontFamily: "monospace", color: "rgba(255,255,255,0.55)", whiteSpace: "pre-wrap", wordBreak: "break-all", maxHeight: 200, overflow: "auto" }}>
+          {stdout}
+        </Box>
+      )}
+      {/* stderr */}
+      {stderr && (
+        <Box component="pre" sx={{ m: 0, px: 1.5, py: 0.75, fontSize: 11.5, fontFamily: "monospace", color: "#FF6B6B", background: "rgba(255,77,77,0.05)", whiteSpace: "pre-wrap", wordBreak: "break-all", maxHeight: 200, overflow: "auto" }}>
+          {stderr}
+        </Box>
+      )}
     </Box>
   );
 }
@@ -334,6 +422,22 @@ export default function HistoryDetailPage() {
             {exec.task_version && (
               <Chip label={`V${exec.task_version}`} size="small" sx={{ fontSize: 11, height: 22, background: "rgba(255,255,255,0.07)", color: "rgba(255,255,255,0.5)", border: "1px solid rgba(255,255,255,0.1)" }} />
             )}
+            <Chip
+              icon={exec.mode === "unified"
+                ? <DesktopWindowsIcon sx={{ fontSize: "12px !important" }} />
+                : exec.mode === "computer"
+                  ? <DesktopWindowsIcon sx={{ fontSize: "12px !important" }} />
+                  : <PublicIcon sx={{ fontSize: "12px !important" }} />}
+              label={exec.mode === "unified" ? "통합" : exec.mode === "computer" ? "컴퓨터" : "브라우저"}
+              size="small"
+              sx={{
+                fontSize: 11, height: 22,
+                background: exec.mode === "unified" || exec.mode === "computer" ? alpha("#A50034", 0.12) : "rgba(255,255,255,0.06)",
+                color: exec.mode === "unified" || exec.mode === "computer" ? "#CC003F" : "rgba(255,255,255,0.45)",
+                border: `1px solid ${exec.mode === "unified" || exec.mode === "computer" ? alpha("#A50034", 0.3) : "rgba(255,255,255,0.1)"}`,
+                "& .MuiChip-icon": { ml: 0.5 },
+              }}
+            />
           </Stack>
           <Stack direction="row" alignItems="center" gap={1.5} sx={{ pl: 0.5 }}>
             <Typography variant="body2" sx={{ color: "rgba(255,255,255,0.35)" }}>{exec.task_name}</Typography>
@@ -446,12 +550,14 @@ export default function HistoryDetailPage() {
                       {s.error && (
                         <Typography sx={{ fontSize: 12, color: "#FF6B6B", mt: 0.25 }}>{s.error}</Typography>
                       )}
-                      {/* 1. 실행 로그 (raw JSON) */}
-                      <RawJsonLog step={s} />
+                      {/* 1. shell_command 로그 */}
+                      <ShellCommandLog step={s} />
                       {/* 2. LLM 결정 이벤트 */}
                       <LlmSection step={s} />
                       {/* 3. 스크린샷 */}
                       <StepImages urls={uniqueImgUrls} />
+                      {/* 4. 실행 로그 (raw JSON) */}
+                      <RawJsonLog step={s} />
                     </Box>
                   </Stack>
                 </Box>

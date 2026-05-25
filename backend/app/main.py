@@ -48,6 +48,14 @@ async def lifespan(app: FastAPI):  # noqa: ARG001
         settings.bedrock_model_id,
     )
     Base.metadata.create_all(bind=engine)
+    # Add columns that may be missing from older DB schemas (idempotent)
+    with engine.connect() as conn:
+        conn.execute(
+            __import__("sqlalchemy").text(
+                "ALTER TABLE executions ADD COLUMN IF NOT EXISTS mode VARCHAR(32) DEFAULT 'browser'"
+            )
+        )
+        conn.commit()
     yield
     logger.info("서버 종료")
 

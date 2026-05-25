@@ -13,7 +13,7 @@ router = APIRouter(prefix="/planner", tags=["planner"])
 def generate(payload: PlannerRequest):
     logger.info("POST /planner/generate — prompt=%r", payload.prompt[:80])
     try:
-        result = PlannerService().generate(payload.prompt)
+        result = PlannerService().generate(payload.prompt, mode=payload.mode)
         return result
     except RuntimeError as e:
         logger.error("플래너 오류 — %s", e)

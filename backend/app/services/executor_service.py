@@ -1,21 +1,24 @@
-"""Executes a Task step-by-step inside a Playwright browser.
+"""Unified executor: ComputerController is always active.
+PlaywrightController opens lazily when open_url or a browser llm_action is needed.
 
-visible=True  → separate Chromium window the user can watch
-visible=False → headless Chromium, hidden from the user
-
-Each step emits progress events via `progress_cb` so the frontend can
-display real-time status through the SSE stream.
+llm_action target rules:
+  target="browser"  → Playwright screenshot + browser action
+  target="desktop"  → full-screen screenshot + OS action
+  target omitted    → browser if Playwright is already open, else desktop
 """
 
 from __future__ import annotations
 
 import logging
+import os
+import subprocess
 import threading
 import traceback
 from typing import Any, Callable
 
 from sqlalchemy.orm import Session
 
+from app.clients.computer_controller import ComputerController
 from app.clients.playwright_controller import PlaywrightController
 from app.repositories.execution_repository import ExecutionRepository
 from app.schemas.common import CommandType
@@ -42,13 +45,13 @@ class ExecutorService:
     # ------------------------------------------------------------------
 
     def create_execution(self, payload: ExecuteRequest) -> int:
-        """Persist a new execution record and return its id."""
         steps_snapshot = [s.model_dump() for s in payload.steps]
         execution = self.repo.create_execution(
             task_id=payload.task_id,
             task_name=payload.name,
             task_version=payload.task_version,
             steps_snapshot=steps_snapshot,
+            mode="unified",
         )
         return execution.id
 
@@ -59,28 +62,36 @@ class ExecutorService:
         progress_cb: ProgressCb | None = None,
         cancel_flag: threading.Event | None = None,
     ) -> None:
-        """Execute all steps for an already-created execution record."""
-
         def emit(event: dict[str, Any]) -> None:
             if progress_cb:
                 progress_cb(event)
 
         steps_snapshot = [s.model_dump() for s in payload.steps]
         logger.info(
-            "실행 시작 — execution_id=%d task=%r steps=%d visible=%s",
-            exec_id, payload.name, len(steps_snapshot), payload.visible,
+            "실행 시작 — execution_id=%d task=%r steps=%d",
+            exec_id, payload.name, len(steps_snapshot),
         )
 
         overall_status = "success"
         overall_error: str | None = None
         final_result_chunks: list[str] = []
 
-        with PlaywrightController(
-            visible=payload.visible,
-            window_width=payload.window_width,
-            window_height=payload.window_height,
-            window_position=payload.window_position,
-        ) as ctrl:
+        computer = ComputerController()
+        browser: PlaywrightController | None = None
+
+        def get_browser() -> PlaywrightController:
+            nonlocal browser
+            if browser is None:
+                logger.info("    브라우저 지연 초기화")
+                browser = PlaywrightController(
+                    visible=payload.visible,
+                    window_width=payload.window_width,
+                    window_height=payload.window_height,
+                    window_position=payload.window_position,
+                )
+            return browser
+
+        try:
             for step_data in steps_snapshot:
                 if cancel_flag and cancel_flag.is_set():
                     overall_status = "cancelled"
@@ -99,49 +110,39 @@ class ExecutorService:
                     "command_type": step_data["command_type"],
                     "description": step_data["description"],
                 })
-                logger.info(
-                    "  step %d 시작 — %s",
-                    step_data["order"], step_data["command_type"],
-                )
+                logger.info("  step %d 시작 — %s", step_data["order"], step_data["command_type"])
 
-                save_path = ctrl.set_step_context(
-                    task_id=payload.task_id,
-                    exec_id=exec_id,
-                    step_order=step_data["order"],
-                )
-                logger.info("    저장 경로 → %s", save_path)
+                # Set save context on both controllers
+                computer.set_step_context(payload.task_id, exec_id, step_data["order"])
+                if browser is not None:
+                    browser.set_step_context(payload.task_id, exec_id, step_data["order"])
 
                 logs: list[Any] = []
                 try:
-                    result = self._dispatch(TaskStep(**step_data), ctrl=ctrl, logs=logs)
-                    self.repo.update_step(
-                        step, status="success", logs=logs, result=result, finished=True
+                    result = self._dispatch(
+                        TaskStep(**step_data),
+                        computer=computer,
+                        get_browser=get_browser,
+                        browser_ref=lambda: browser,
+                        logs=logs,
                     )
+                    self.repo.update_step(step, status="success", logs=logs, result=result, finished=True)
                     logger.info("  step %d 성공 — %s", step_data["order"], result)
                     if result:
                         final_result_chunks.append(f"[{step.order}] {result}")
-                    emit({
-                        "type": "step_done",
-                        "order": step_data["order"],
-                        "status": "success",
-                        "result": result,
-                    })
+                    emit({"type": "step_done", "order": step_data["order"], "status": "success", "result": result})
                 except Exception as exc:
                     tb = traceback.format_exc()
                     logs.append({"type": "error", "message": str(exc), "traceback": tb})
-                    self.repo.update_step(
-                        step, status="failed", logs=logs, error=str(exc), finished=True
-                    )
+                    self.repo.update_step(step, status="failed", logs=logs, error=str(exc), finished=True)
                     overall_status = "failed"
                     overall_error = f"step {step.order} 실패: {exc}"
                     logger.error("  step %d 실패 — %s\n%s", step_data["order"], exc, tb)
-                    emit({
-                        "type": "step_done",
-                        "order": step_data["order"],
-                        "status": "failed",
-                        "error": str(exc),
-                    })
+                    emit({"type": "step_done", "order": step_data["order"], "status": "failed", "error": str(exc)})
                     break
+        finally:
+            if browser is not None:
+                browser.close()
 
         execution = self.repo.get_execution(exec_id)
         self.repo.finalize_execution(
@@ -150,10 +151,7 @@ class ExecutorService:
             error=overall_error,
             final_result="\n".join(final_result_chunks) or None,
         )
-        logger.info(
-            "실행 완료 — execution_id=%d status=%s",
-            exec_id, overall_status,
-        )
+        logger.info("실행 완료 — execution_id=%d status=%s", exec_id, overall_status)
         emit({
             "type": "done",
             "status": overall_status,
@@ -169,74 +167,119 @@ class ExecutorService:
         self,
         step: TaskStep,
         *,
-        ctrl: PlaywrightController,
+        computer: ComputerController,
+        get_browser: Callable[[], PlaywrightController],
+        browser_ref: Callable[[], PlaywrightController | None],
         logs: list[Any],
     ) -> str:
         ct = step.command_type
         params = step.parameters or {}
 
+        # -- browser-only commands --
         if ct == CommandType.OPEN_URL.value:
             url = params["url"]
-            ctrl.open_url(url)
-            ctrl.wait(float(params.get("wait_after", 2.0)))
+            b = get_browser()
+            b.open_url(url)
+            b.wait(float(params.get("wait_after", 2.0)))
             logs.append({"type": "info", "message": f"opened {url}"})
             return f"opened {url}"
 
+        # -- shell (no UI) --
+        if ct == CommandType.SHELL_COMMAND.value:
+            return self._run_shell_command(params, logs=logs)
+
+        # -- OS-level mouse/keyboard (always ComputerController) --
         if ct == CommandType.MOUSE_CLICK.value:
             x, y = int(params["x"]), int(params["y"])
-            ctrl.mouse_click(x, y, button=params.get("button", "left"), clicks=int(params.get("clicks", 1)))
+            computer.mouse_click(x, y, button=params.get("button", "left"), clicks=int(params.get("clicks", 1)))
             logs.append({"type": "info", "message": f"click ({x},{y})"})
             return f"clicked ({x},{y})"
 
         if ct == CommandType.MOUSE_MOVE.value:
-            ctrl.mouse_move(int(params["x"]), int(params["y"]))
+            computer.mouse_move(int(params["x"]), int(params["y"]))
             return f"moved to ({params['x']},{params['y']})"
 
         if ct == CommandType.KEYBOARD_TYPE.value:
             text = str(params["text"])
-            ctrl.keyboard_type(text)
+            computer.keyboard_type(text)
             logs.append({"type": "info", "message": f"typed {len(text)} chars"})
             return f"typed {len(text)} chars"
 
         if ct == CommandType.KEYBOARD_HOTKEY.value:
             keys = list(params["keys"])
-            ctrl.keyboard_hotkey(keys)
+            computer.keyboard_hotkey(keys)
             return f"hotkey {'+'.join(keys)}"
 
+        if ct == CommandType.WAIT.value:
+            seconds = float(params.get("seconds") or params.get("duration_ms", 1000) / 1000)
+            computer.wait(seconds)
+            return f"waited {seconds}s"
+
+        # -- screenshot: prefer browser if open, else desktop --
         if ct == CommandType.SCREENSHOT.value:
             full_page = bool(params.get("full_page", False))
-            path, _ = ctrl.screenshot(full_page=full_page)
+            active = browser_ref() or computer
+            path, _ = active.screenshot(full_page=full_page)
             logs.append({"type": "screenshot", "path": path})
             return f"screenshot saved: {path}"
 
-        if ct == CommandType.WAIT.value:
-            if "seconds" in params:
-                seconds = float(params["seconds"])
-            elif "duration_ms" in params:
-                seconds = float(params["duration_ms"]) / 1000.0
-            else:
-                seconds = 1.0
-            ctrl.wait(seconds)
-            return f"waited {seconds}s"
-
+        # -- save operations --
         if ct == CommandType.SAVE_TEXT.value:
-            path = ctrl.save_text(
-                params.get("filename", "result.txt"),
-                str(params.get("content", "")),
-            )
+            path = computer.save_text(params.get("filename", "result.txt"), str(params.get("content", "")))
             return f"saved text: {path}"
 
         if ct == CommandType.SAVE_SCREENSHOT.value:
             full_page = bool(params.get("full_page", False))
-            path = ctrl.save_screenshot(params.get("filename", "result.png"), full_page=full_page)
+            active = browser_ref() or computer
+            path = active.save_screenshot(params.get("filename", "result.png"), full_page=full_page)
             return f"saved screenshot: {path}"
 
+        # -- llm_action: target determines which controller --
         if ct == CommandType.LLM_ACTION.value:
             instruction = str(params.get("instruction") or step.description)
             full_page = bool(params.get("full_page", False))
-            return self._run_llm_action(instruction, ctrl=ctrl, logs=logs, full_page=full_page)
+            target = str(params.get("target", "")).lower()
+
+            # auto-detect: if browser is already open and no explicit target, use browser
+            if target == "browser" or (target == "" and browser_ref() is not None):
+                ctrl = get_browser()
+                use_desktop = False
+            else:
+                ctrl = computer
+                use_desktop = True
+
+            return self._run_llm_action(
+                instruction, ctrl=ctrl, logs=logs,
+                full_page=full_page, desktop_mode=use_desktop,
+            )
 
         raise ValueError(f"지원하지 않는 command_type: {ct}")
+
+    # ------------------------------------------------------------------
+    # Shell command
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _run_shell_command(params: dict[str, Any], *, logs: list[Any]) -> str:
+        cmd = str(params.get("command", ""))
+        if not cmd:
+            raise ValueError("shell_command: 'command' 파라미터가 필요합니다")
+
+        timeout = float(params.get("timeout", 30.0))
+        env = {**os.environ, **(params.get("env", {}) or {})}
+
+        logger.info("    shell_command 실행 — cmd=%r", cmd)
+        logs.append({"type": "shell_input", "command": cmd})
+
+        result = subprocess.run(cmd, shell=True, capture_output=True, text=True, timeout=timeout, env=env)
+        stdout = result.stdout.strip()
+        stderr = result.stderr.strip()
+        logs.append({"type": "shell_output", "returncode": result.returncode, "stdout": stdout, "stderr": stderr})
+        logger.info("    shell_command 완료 — returncode=%d stdout=%r", result.returncode, stdout[:200])
+
+        if result.returncode != 0:
+            raise RuntimeError(f"명령 실패 (returncode={result.returncode}): {stderr or stdout or cmd}")
+        return stdout if stdout else "완료 (returncode=0)"
 
     # ------------------------------------------------------------------
     # LLM action
@@ -246,44 +289,47 @@ class ExecutorService:
         self,
         instruction: str,
         *,
-        ctrl: PlaywrightController,
+        ctrl: PlaywrightController | ComputerController,
         logs: list[Any],
         full_page: bool = False,
+        desktop_mode: bool = False,
     ) -> str:
-        logger.info("    llm_action 시작 — instruction=%r full_page=%s", instruction, full_page)
+        logger.info("    llm_action 시작 — instruction=%r desktop=%s", instruction, desktop_mode)
         client = get_llm_client()
         path, b64 = ctrl.screenshot(full_page=full_page)
         env = ctrl.describe_environment(full_page=full_page)
         logs.append({"type": "screenshot", "path": path, **env})
 
-        executable, reason = client.verify_precondition(
-            instruction=instruction,
-            screenshot_b64=b64,
-            screen_width=env["screen_width"],
-            screen_height=env["screen_height"],
-        )
-        logs.append({
-            "type": "llm_precondition",
-            "instruction": instruction,
-            "executable": executable,
-            "reason": reason,
-        })
-        if not executable:
-            raise StepPreconditionError(
-                f"현재 화면에서 실행할 수 없습니다: {reason}"
+        if desktop_mode and hasattr(client, "verify_precondition_computer"):
+            executable, reason = client.verify_precondition_computer(
+                instruction=instruction, screenshot_b64=b64,
+                screen_width=env["screen_width"], screen_height=env["screen_height"],
+            )
+        else:
+            executable, reason = client.verify_precondition(
+                instruction=instruction, screenshot_b64=b64,
+                screen_width=env["screen_width"], screen_height=env["screen_height"],
             )
 
-        events = client.request_actions(
-            instruction=instruction,
-            screenshot_b64=b64,
-            screen_width=env["screen_width"],
-            screen_height=env["screen_height"],
-        )
+        logs.append({"type": "llm_precondition", "instruction": instruction, "executable": executable, "reason": reason})
+        if not executable:
+            raise StepPreconditionError(f"현재 화면에서 실행할 수 없습니다: {reason}")
+
+        if desktop_mode and hasattr(client, "request_actions_computer"):
+            events = client.request_actions_computer(
+                instruction=instruction, screenshot_b64=b64,
+                screen_width=env["screen_width"], screen_height=env["screen_height"],
+            )
+        else:
+            events = client.request_actions(
+                instruction=instruction, screenshot_b64=b64,
+                screen_width=env["screen_width"], screen_height=env["screen_height"],
+            )
+
         logs.append({"type": "llm_events", "events": events})
         logger.info("    LLM 이벤트 수신 — %d개", len(events))
 
         for i, ev in enumerate(events):
-            logger.debug("    이벤트 [%d/%d] — %s", i + 1, len(events), ev)
             self._apply_event(ev, ctrl=ctrl, logs=logs, full_page=full_page, index=i)
         return f"llm_action 완료 (events={len(events)})"
 
@@ -291,7 +337,7 @@ class ExecutorService:
     def _apply_event(
         ev: dict[str, Any],
         *,
-        ctrl: PlaywrightController,
+        ctrl: PlaywrightController | ComputerController,
         logs: list[Any],
         full_page: bool = False,
         index: int = 0,
@@ -300,9 +346,7 @@ class ExecutorService:
         if kind in ("mouse_click", "mouse_move"):
             x, y = int(ev["x"]), int(ev["y"])
             orig_y = y
-            if full_page:
-                # y is in full-page coordinates; scroll so the target is
-                # centred in the viewport, then rebase y to viewport-relative.
+            if full_page and hasattr(ctrl, "scroll_to_y"):
                 ctrl.scroll_to_y(y)
                 scroll_y = int(ctrl._page.evaluate("window.scrollY"))
                 y = y - scroll_y

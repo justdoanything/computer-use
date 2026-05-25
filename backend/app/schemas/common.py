@@ -9,6 +9,7 @@ class CommandType(str, Enum):
     KEYBOARD_HOTKEY = "keyboard_hotkey"
     SCREENSHOT = "screenshot"
     LLM_ACTION = "llm_action"
+    SHELL_COMMAND = "shell_command"
     SAVE_TEXT = "save_text"
     SAVE_SCREENSHOT = "save_screenshot"
     WAIT = "wait"
