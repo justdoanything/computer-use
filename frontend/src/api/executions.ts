@@ -6,7 +6,6 @@ export interface RunPayload {
   task_id?: number | null;
   task_version?: number | null;
   steps: TaskStep[];
-  mode?: "browser" | "computer";
   visible?: boolean;
   window_width?: number;
   window_height?: number;

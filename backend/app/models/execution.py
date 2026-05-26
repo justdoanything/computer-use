@@ -15,7 +15,6 @@ class Execution(Base):
     )
     task_name: Mapped[str] = mapped_column(String(255), default="")
     task_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    mode: Mapped[str] = mapped_column(String(32), default="browser", server_default="browser")
     # Snapshot of the steps that were executed
     steps_snapshot: Mapped[list] = mapped_column(JSON, default=list)
     status: Mapped[str] = mapped_column(String(32), default="pending")  # pending/running/success/failed

@@ -6,7 +6,6 @@ export type CommandType =
   | "keyboard_hotkey"
   | "screenshot"
   | "llm_action"
-  | "shell_command"
   | "save_text"
   | "save_screenshot"
   | "wait";
@@ -19,7 +18,6 @@ export const COMMAND_TYPES: CommandType[] = [
   "keyboard_hotkey",
   "screenshot",
   "llm_action",
-  "shell_command",
   "save_text",
   "save_screenshot",
   "wait",
@@ -69,7 +67,6 @@ export interface ExecutionItem {
   task_id: number | null;
   task_name: string;
   task_version: number | null;
-  mode: string;
   status: string;
   error: string | null;
   final_result: string | null;

@@ -1,4 +1,4 @@
-"""Thin wrapper around pyautogui / mss for full-desktop screen control.
+"""Thin wrapper around pyautogui / mss for screen control.
 
 Importing pyautogui touches the OS accessibility APIs. On macOS the host process
 needs Accessibility + Screen Recording permission for this to work.
@@ -36,52 +36,20 @@ def _require_pyautogui():
     return pyautogui
 
 
-DATA_ROOT = Path(__file__).resolve().parents[2] / "data"
-SCREENSHOT_DIR = DATA_ROOT / "screenshots"
-SAVED_DIR = DATA_ROOT / "saved"
+SCREENSHOT_DIR = Path(__file__).resolve().parents[2] / "data" / "screenshots"
+SAVED_DIR = Path(__file__).resolve().parents[2] / "data" / "saved"
 SCREENSHOT_DIR.mkdir(parents=True, exist_ok=True)
 SAVED_DIR.mkdir(parents=True, exist_ok=True)
 
 
 class ComputerController:
-    def __init__(self) -> None:
-        self._save_dir: Path = SCREENSHOT_DIR
-
-    # ── lifecycle ──────────────────────────────────────────────────────────
-
-    def __enter__(self) -> "ComputerController":
-        return self
-
-    def __exit__(self, *_: Any) -> None:
-        pass  # No resources to clean up
-
-    # ── step context ───────────────────────────────────────────────────────
-
-    def set_step_context(
-        self,
-        task_id: int | None,
-        exec_id: int,
-        step_order: int,
-    ) -> Path:
-        task_part = f"task_{task_id}" if task_id is not None else "pre_save"
-        p = DATA_ROOT / task_part / f"exec_{exec_id}" / f"step_{step_order}"
-        p.mkdir(parents=True, exist_ok=True)
-        self._save_dir = p
-        return p
-
-    # ── info ───────────────────────────────────────────────────────────────
-
-    def screen_size(self) -> tuple[int, int]:
+    @staticmethod
+    def screen_size() -> tuple[int, int]:
         w, h = _require_pyautogui().size()
         return int(w), int(h)
 
-    def describe_environment(self, full_page: bool = False) -> dict[str, Any]:
-        w, h = self.screen_size()
-        return {"screen_width": w, "screen_height": h}
-
-    # ── screenshot ─────────────────────────────────────────────────────────
-
-    def screenshot(self, save_name: str | None = None, full_page: bool = False) -> tuple[str, str]:
+    @staticmethod
+    def screenshot(save_name: str | None = None) -> tuple[str, str]:
         """Capture the primary monitor. Returns (file_path, base64_png)."""
         with mss.mss() as sct:
             monitor = sct.monitors[1]
@@ -93,47 +61,49 @@ class ComputerController:
 
         ts = int(time.time() * 1000)
         name = save_name or f"screen_{ts}.png"
-        path = self._save_dir / name
+        path = SCREENSHOT_DIR / name
         path.write_bytes(buf.getvalue())
         return str(path), b64
 
-    # ── mouse ──────────────────────────────────────────────────────────────
-
-    def mouse_click(self, x: int, y: int, button: str = "left", clicks: int = 1) -> None:
+    @staticmethod
+    def mouse_click(x: int, y: int, button: str = "left", clicks: int = 1) -> None:
         _require_pyautogui().click(x=x, y=y, button=button, clicks=clicks)
 
-    def mouse_move(self, x: int, y: int, duration: float = 0.2) -> None:
+    @staticmethod
+    def mouse_move(x: int, y: int, duration: float = 0.2) -> None:
         _require_pyautogui().moveTo(x, y, duration=duration)
 
-    def scroll(self, x: int, y: int, direction: str = "down", amount: int = 300) -> None:
-        pg = _require_pyautogui()
-        pg.moveTo(x, y, duration=0.1)
-        clicks = max(1, amount // 100)
-        pg.scroll(-clicks if direction == "down" else clicks)
-
-    # ── keyboard ───────────────────────────────────────────────────────────
-
-    def keyboard_type(self, text: str, interval: float = 0.02) -> None:
+    @staticmethod
+    def keyboard_type(text: str, interval: float = 0.02) -> None:
         _require_pyautogui().typewrite(text, interval=interval)
 
-    def keyboard_hotkey(self, keys: list[str]) -> None:
+    @staticmethod
+    def keyboard_hotkey(keys: list[str]) -> None:
         _require_pyautogui().hotkey(*keys)
 
-    # ── navigation ─────────────────────────────────────────────────────────
-
-    def open_url(self, url: str) -> None:
+    @staticmethod
+    def open_url(url: str) -> None:
         webbrowser.open(url)
 
-    # ── utils ──────────────────────────────────────────────────────────────
-
-    def wait(self, seconds: float) -> None:
+    @staticmethod
+    def wait(seconds: float) -> None:
         time.sleep(seconds)
 
-    def save_text(self, filename: str, content: str) -> str:
-        path = self._save_dir / filename
+    @staticmethod
+    def save_text(filename: str, content: str) -> str:
+        path = SAVED_DIR / filename
         path.write_text(content, encoding="utf-8")
         return str(path)
 
-    def save_screenshot(self, filename: str, full_page: bool = False) -> str:
-        path, _ = self.screenshot(save_name=filename)
-        return path
+    @staticmethod
+    def save_screenshot(filename: str) -> str:
+        path, _ = ComputerController.screenshot(save_name=filename)
+        # The screenshot helper writes to SCREENSHOT_DIR; copy into SAVED_DIR too.
+        target = SAVED_DIR / filename
+        target.write_bytes(Path(path).read_bytes())
+        return str(target)
+
+    @staticmethod
+    def describe_environment() -> dict[str, Any]:
+        w, h = ComputerController.screen_size()
+        return {"screen_width": w, "screen_height": h}
